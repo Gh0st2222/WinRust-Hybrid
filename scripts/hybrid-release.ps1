@@ -31,14 +31,18 @@ foreach ($l in Get-Content (Join-Path $root 'payload.txt')) {
     $items.Add([pscustomobject]@{ Name = $name; Asset = $asset; Path = $dst })
 }
 
+$strict = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
 $view = & gh release view $Tag --repo $Repo 2>$null
 if ($LASTEXITCODE -ne 0) {
     & gh release create $Tag --repo $Repo --title "WinRust Hybrid $Tag" --notes "Hybrid auto-update release $Tag"
-    if ($LASTEXITCODE) { throw 'gh release create failed' }
+    if ($LASTEXITCODE) { $ErrorActionPreference = $strict; throw 'gh release create failed' }
 }
-$files = @($items | ForEach-Object Path)
+$files = @($items | ForEach-Object { $_.Path })
 & gh release upload $Tag @files --repo $Repo --clobber
-if ($LASTEXITCODE) { throw 'gh release upload failed' }
+$uploadExit = $LASTEXITCODE
+$ErrorActionPreference = $strict
+if ($uploadExit) { throw 'gh release upload failed' }
 
 $comps = [ordered]@{}
 foreach ($i in $items) {

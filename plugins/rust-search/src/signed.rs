@@ -19,11 +19,27 @@ fn unhex(s: &str) -> Option<Vec<u8>> {
     (0..s.len()).step_by(2).map(|i| u8::from_str_radix(s.get(i..i + 2)?, 16).ok()).collect()
 }
 
+fn keys(keyring: &str) -> Vec<VerifyingKey> {
+    keyring
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .filter_map(|l| VerifyingKey::from_bytes(&unhex(l)?.try_into().ok()?).ok())
+        .take(2)
+        .collect()
+}
+
 /// (sha256, file) pairs of a correctly signed list; None when the signature or the format is wrong.
-pub fn verified(text: &[u8], sig_hex: &str, key_hex: &str) -> Option<Vec<(String, String)>> {
-    let key = VerifyingKey::from_bytes(&unhex(key_hex)?.try_into().ok()?).ok()?;
+/// The keyring may hold up to two Ed25519 keys (active + standby) for key rotation.
+pub fn verified(text: &[u8], sig_hex: &str, keyring: &str) -> Option<Vec<(String, String)>> {
+    let ks = keys(keyring);
+    if ks.is_empty() {
+        return None;
+    }
     let sig = Signature::from_bytes(&unhex(sig_hex)?.try_into().ok()?);
-    key.verify(text, &sig).ok()?;
+    if !ks.iter().any(|k| k.verify(text, &sig).is_ok()) {
+        return None;
+    }
     let t = std::str::from_utf8(text).ok()?;
     let mut lines = t.lines();
     (lines.next()?.trim() == "winrust-mods 1").then_some(())?;
@@ -54,6 +70,11 @@ mod tests {
         assert!(verified(body.as_bytes(), &sig, &other).is_none(), "another key fails");
         let manifest = "winrust-manifest 1\n";
         assert!(verified(manifest.as_bytes(), &hex(&k.sign(manifest.as_bytes()).to_bytes()), &pubk).is_none(), "a release manifest is not a mod list");
-        assert_eq!(KEY.trim().len(), 64);
+        let ring = keys(KEY);
+        assert!((1..=2).contains(&ring.len()));
+        let standby = SigningKey::from_bytes(&[9; 32]);
+        let standby_ring = format!("# standby\n{}\n", hex(standby.verifying_key().as_bytes()));
+        let standby_sig = hex(&standby.sign(body.as_bytes()).to_bytes());
+        assert!(verified(body.as_bytes(), &standby_sig, &standby_ring).is_some(), "standby key is trusted");
     }
 }
