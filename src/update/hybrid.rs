@@ -33,12 +33,16 @@ fn backoff_ms(attempt: u32) -> u64 {
 }
 
 fn agent() -> ureq::Agent {
-    ureq::AgentBuilder::new()
+    // native-tls on Windows uses schannel and the system certificate store (and with proxy-from-env, the system proxy env).
+    let mut b = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(30))
         .timeout_read(Duration::from_secs(180))
         .timeout_write(Duration::from_secs(60))
-        .user_agent(concat!("WinRust-Hybrid/", env!("CARGO_PKG_VERSION")))
-        .build()
+        .user_agent(concat!("WinRust-Hybrid/", env!("CARGO_PKG_VERSION")));
+    if let Ok(connector) = ureq::native_tls::TlsConnector::new() {
+        b = b.tls_connector(std::sync::Arc::new(connector));
+    }
+    b.build()
 }
 
 fn fetch_bytes(url: &str) -> Result<Vec<u8>, String> {
