@@ -1,0 +1,68 @@
+# Fast manifest-only redeploy: regenerates and signs stable.json from an existing release tag
+# and deploys it to GitHub Pages. No app build, no release upload.
+# Use it to flip tags or set rollout_percent (0 halts updates) without a full release run.
+name: redeploy-manifest
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing release tag (for example v0.9.0-test2)'
+        required: true
+        type: string
+      rollout_percent:
+        description: 'Staged rollout percent (0-100, 0 halts updates)'
+        required: true
+        default: '100'
+        type: string
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  manifest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Write signing key
+        shell: bash
+        env:
+          SIGN_KEY: ${{ secrets.WINRUST_SIGN_KEY }}
+        run: |
+          if [ -z "$SIGN_KEY" ]; then echo 'Repository secret WINRUST_SIGN_KEY is missing' >&2; exit 1; fi
+          key="$RUNNER_TEMP/winrust-sign.key"
+          printf '%s' "$SIGN_KEY" | tr -d '\r\n ' > "$key"
+          echo "WINRUST_SIGNING_KEY=$key" >> "$GITHUB_ENV"
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build winrust-sign
+        run: cargo build --release -p winrust-sign
+
+      - name: Generate and sign stable.json
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+          ROLLOUT: ${{ inputs.rollout_percent }}
+        run: python3 scripts/hybrid-manifest.py "$TAG" "$ROLLOUT" "${{ github.repository }}"
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+  deploy-pages:
+    needs: manifest
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5
