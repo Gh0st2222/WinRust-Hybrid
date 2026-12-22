@@ -40,12 +40,6 @@ jobs:
           printf '%s' "$SIGN_KEY" | tr -d '\r\n ' > "$key"
           echo "WINRUST_SIGNING_KEY=$key" >> "$GITHUB_ENV"
 
-      - uses: dtolnay/rust-toolchain@stable
-
-      - name: Build winrust-sign
-        # .cargo/config.toml sets +crt-static for Windows binaries; a Linux proc-macro cannot use it.
-        run: cargo build -p winrust-sign --config 'build.rustflags=[]'
-
       - name: Generate and sign stable.json
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
