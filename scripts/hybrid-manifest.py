@@ -2,7 +2,7 @@
 """Regenerates _site/v1/stable.json and .sig from an existing GitHub Release, without rebuilding.
 Uses the release asset SHA-256 digests from the GitHub API (no binary downloads).
   python3 scripts/hybrid-manifest.py v0.9.0-test2 0 Gh0st2222/WinRust-Hybrid
-Needs GH_TOKEN, WINRUST_SIGNING_KEY (private key file) and target/release/winrust-sign.
+Needs GH_TOKEN, WINRUST_SIGNING_KEY (private key file) and target/release (or debug) winrust-sign.
 """
 import json
 import os
@@ -28,9 +28,14 @@ if not re.match(r"^[0-9]+$", rollout) or not 0 <= int(rollout) <= 100:
 rollout = int(rollout)
 
 root = Path(__file__).resolve().parent.parent
-sign = next((p for p in (root / "target/release/winrust-sign", root / "target/release/winrust-sign.exe") if p.exists()), None)
+sign = next((p for p in (
+    root / "target/release/winrust-sign",
+    root / "target/release/winrust-sign.exe",
+    root / "target/debug/winrust-sign",
+    root / "target/debug/winrust-sign.exe",
+) if p.exists()), None)
 if sign is None:
-    fail("winrust-sign is missing: run cargo build --release -p winrust-sign")
+    fail("winrust-sign is missing: run cargo build -p winrust-sign")
 
 view = subprocess.run(
     ["gh", "release", "view", tag, "--repo", repo, "--json", "assets"],
