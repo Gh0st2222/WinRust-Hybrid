@@ -43,7 +43,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
 
       - name: Build winrust-sign
-        run: cargo build -p winrust-sign
+        # .cargo/config.toml sets +crt-static for Windows binaries; a Linux proc-macro cannot use it.
+        run: cargo build -p winrust-sign --config 'build.rustflags=[]'
 
       - name: Generate and sign stable.json
         env:
