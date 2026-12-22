@@ -62,12 +62,39 @@ pub(crate) fn sha256_hex(data: &[u8]) -> String {
     hex(&Sha256::digest(data))
 }
 
-/// Signature first, then the contents: nothing from an unsigned file is looked at.
-pub(crate) fn verify(text: &[u8], sig_hex: &str, key_hex: &str) -> Result<Manifest, String> {
-    let key: [u8; 32] = unhex(key_hex.trim()).and_then(|k| k.try_into().ok()).ok_or("bad public key")?;
-    let key = VerifyingKey::from_bytes(&key).map_err(|_| "bad public key")?;
+/// Public keys from `update-key.pub` (one hex Ed25519 key per line; `#` comments and blank lines ignored). Up to two
+/// keys are trusted: the active one and a standby one for key rotation.
+pub(crate) fn keys(keyring: &str) -> Vec<VerifyingKey> {
+    keyring
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .filter_map(|l| {
+            let k: [u8; 32] = unhex(l)?.try_into().ok()?;
+            VerifyingKey::from_bytes(&k).ok()
+        })
+        .take(2)
+        .collect()
+}
+
+/// Checks the Ed25519 signature over the exact bytes against any trusted key (active or standby).
+pub(crate) fn verify_signature(text: &[u8], sig_hex: &str, keyring: &str) -> Result<(), String> {
+    let ks = keys(keyring);
+    if ks.is_empty() {
+        return Err("bad public key".into());
+    }
     let sig: [u8; 64] = unhex(sig_hex.trim()).and_then(|s| s.try_into().ok()).ok_or("bad signature format")?;
-    key.verify(text, &Signature::from_bytes(&sig)).map_err(|_| "signature does not match: the release was not signed by the owner")?;
+    let sig = Signature::from_bytes(&sig);
+    if ks.iter().any(|k| k.verify(text, &sig).is_ok()) {
+        Ok(())
+    } else {
+        Err("signature does not match: the release was not signed by the owner".into())
+    }
+}
+
+/// Signature first, then the contents: nothing from an unsigned file is looked at.
+pub(crate) fn verify(text: &[u8], sig_hex: &str, keyring: &str) -> Result<Manifest, String> {
+    verify_signature(text, sig_hex, keyring)?;
     parse(std::str::from_utf8(text).map_err(|_| "manifest is not UTF-8")?)
 }
 
@@ -125,6 +152,18 @@ mod tests {
         let (t, s, _) = signed(GOOD);
         let other = hex(SigningKey::from_bytes(&[8; 32]).verifying_key().as_bytes());
         assert!(verify(&t, &s, &other).is_err());
+    }
+
+    #[test]
+    fn standby_key_signature_is_accepted_for_rotation() {
+        let active = SigningKey::from_bytes(&[7; 32]);
+        let standby = SigningKey::from_bytes(&[9; 32]);
+        let ring = format!("# active\n{}\n# standby\n{}\n", hex(active.verifying_key().as_bytes()), hex(standby.verifying_key().as_bytes()));
+        let sig = hex(&standby.sign(GOOD.as_bytes()).to_bytes());
+        let m = verify(GOOD.as_bytes(), &sig, &ring).unwrap();
+        assert_eq!(m.version, "v0.5.4");
+        let other = hex(&SigningKey::from_bytes(&[11; 32]).sign(GOOD.as_bytes()).to_bytes());
+        assert!(verify(GOOD.as_bytes(), &other, &ring).is_err());
     }
 
     #[test]

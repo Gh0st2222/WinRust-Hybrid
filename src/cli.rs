@@ -199,6 +199,32 @@ pub(crate) fn cli(args: &[String]) -> i32 {
         }
         ["autoupdate", "on"] => set_autoupdate(true),
         ["autoupdate", "off"] => set_autoupdate(false),
+        // Hybrid auto-update sandbox: `WinRust.exe autoupdate --root <PATH> [--manifest-url <URL>] [--simulate-crash]`
+        ["autoupdate", rest @ ..] if rest.iter().any(|a| *a == "--root" || a.starts_with("--manifest-url") || *a == "--simulate-crash") => {
+            let (mut root, mut manifest_url, mut simulate_crash) = (None::<String>, None::<String>, false);
+            let mut i = 0;
+            while i < rest.len() {
+                match rest[i] {
+                    "--root" => {
+                        root = rest.get(i + 1).map(|s| (*s).to_string());
+                        i += 2;
+                    }
+                    "--manifest-url" => {
+                        manifest_url = rest.get(i + 1).map(|s| (*s).to_string());
+                        i += 2;
+                    }
+                    "--simulate-crash" => {
+                        simulate_crash = true;
+                        i += 1;
+                    }
+                    _ => i += 1,
+                }
+            }
+            match root {
+                Some(root) => hybrid_run(&HybridOptions { root: PathBuf::from(root), manifest_url, simulate_crash }),
+                None => Err("--root <PATH> is required".to_string()),
+            }
+        }
         ["try", rest @ ..] if rest.len() <= 1 => match minutes(rest.first().copied()) {
             Some(m) => trial(m),
             None => return { say(usage); 2 },

@@ -1,0 +1,86 @@
+# Hybrid auto-update release: builds WinRust.exe + components, uploads them to a GitHub Release,
+# generates and Ed25519-signs the channel manifest on GitHub Pages (_site/v1/stable.json + .sig).
+name: release-hybrid
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (for example v0.9.0-test1)'
+        required: true
+        type: string
+      rollout_percent:
+        description: 'Staged rollout percent (0-100, 0 halts updates)'
+        required: true
+        default: '100'
+        type: string
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve release inputs
+        shell: pwsh
+        run: |
+          $event = '${{ github.event_name }}'
+          $tag = if ($event -eq 'workflow_dispatch') { '${{ inputs.tag }}' } else { '${{ github.ref_name }}' }
+          $rollout = if ($event -eq 'workflow_dispatch') { '${{ inputs.rollout_percent }}' } else { '100' }
+          if (-not $tag) { throw 'tag is required' }
+          "TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "ROLLOUT=$rollout" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Write signing key
+        shell: pwsh
+        run: |
+          $secret = '${{ secrets.WINRUST_SIGN_KEY }}'
+          if (-not $secret) { throw 'Repository secret WINRUST_SIGN_KEY is missing' }
+          $key = Join-Path $env:RUNNER_TEMP 'winrust-sign.key'
+          [IO.File]::WriteAllText($key, $secret.Trim(), (New-Object Text.UTF8Encoding $false))
+          "WINRUST_SIGNING_KEY=$key" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            plugins/rust-search
+
+      - name: Build all (plugins, payload, launcher)
+        run: powershell -ExecutionPolicy Bypass -File scripts\build-all.ps1
+
+      - name: Clippy and tests
+        run: powershell -ExecutionPolicy Bypass -File scripts\check.ps1
+
+      - name: Build winrust-sign
+        run: cargo build --release -p winrust-sign
+
+      - name: Create release and signed manifest
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          powershell -ExecutionPolicy Bypass -File scripts\hybrid-release.ps1 -Tag $env:TAG -RolloutPercent ([int]$env:ROLLOUT) -Repo '${{ github.repository }}'
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+  deploy-pages:
+    needs: build-and-release
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5

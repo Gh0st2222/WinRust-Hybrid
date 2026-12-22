@@ -7,14 +7,18 @@
 //! and the new one is used from the program's next start (sign-in, reboot, or when rs-shell restarts it).
 use crate::*;
 mod engine;
+mod hybrid;
+mod hybrid_core;
 mod manifest;
 mod swap;
-use engine::{ReleaseConfig, ReleaseTransport, apply_targets, check_release, combine_outcomes, available_version, needs_update};
+pub(crate) use hybrid::{HybridOptions, run as hybrid_run};
+use engine::{ReleaseConfig, apply_targets, check_release, combine_outcomes, available_version, needs_update};
+use hybrid::UreqTransport;
 use i18n::install::{ARP_KEY as ARP, autoupdate_enabled, home, self_exe, version_file};
 use manifest::{marker_outdated, sha256_hex, ver};
 
-/// The owner's ed25519 public key (`winrust-sign keygen`). The private half never enters the repository.
-const KEY: &str = include_str!("../../update-key.pub");
+/// The owner's ed25519 public keys (`winrust-sign keygen`): active + standby for rotation. The private halves never enter the repository.
+pub(crate) const KEY: &str = include_str!("../../update-key.pub");
 pub(crate) const BASE: &str = "https://github.com/HuhDept/WinRust/releases";
 const TASK: &str = "WinRust-update";
 
@@ -66,17 +70,6 @@ fn targets(name: &str) -> Vec<PathBuf> {
         "wiztree.exe" => vec![wz_dir().join(name)], // never Program Files\wiztree: that path is also the real WizTree.exe (#410)
         "photoview.exe" | "rust-settings.exe" | "rust-shortcuts.exe" | "purge.exe" => vec![pf.join(name.trim_end_matches(".exe")).join(name)],
         _ => vec![],
-    }
-}
-
-/// curl.exe ships with Windows 10 1803+ and Windows 11 (schannel TLS, the system's certificates).
-/// shortcut: no proxy from the user's settings (the task runs as SYSTEM); switch to WinHTTP if someone needs one.
-struct CurlTransport;
-
-impl ReleaseTransport for CurlTransport {
-    fn fetch(&self, url: &str, dst: &Path) -> Result<(), String> {
-        let curl = PathBuf::from(env::var("SystemRoot").unwrap_or(r"C:\Windows".into())).join(r"System32\curl.exe");
-        run(&curl.to_string_lossy(), &["-fsSL", "--retry", "2", "--max-time", "600", "-o", &dst.to_string_lossy(), url])
     }
 }
 
@@ -228,7 +221,7 @@ fn probe() -> Result<Option<String>, String> {
     let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     let work = env::temp_dir().join(format!("winrust-vercheck-{}-{nonce}", std::process::id()));
     fs::create_dir(&work).map_err(|e| e.to_string())?;
-    let r = available_version(BASE, &work, KEY, current(), &CurlTransport);
+    let r = available_version(BASE, &work, KEY, current(), &UreqTransport);
     let _ = fs::remove_dir_all(&work);
     r
 }
@@ -246,7 +239,7 @@ fn check(work: &Path, approved: Option<&str>) -> Result<String, String> {
     let running = env::current_exe().ok().and_then(|p| p.canonicalize().ok()).zip(self_exe().canonicalize().ok());
     let running_own = running.is_some_and(|(running, own)| running == own).then(|| ver(current())).flatten();
     let cfg = ReleaseConfig { base: BASE, approved, work, home: &home(), running_own: running_own.as_deref(), key: KEY };
-    check_release(&cfg, &CurlTransport, &targets, &put)
+    check_release(&cfg, &UreqTransport, &targets, &put)
 }
 
 /// After install / uninstall: the task and the installer copy exist exactly while at least one plugin is installed.

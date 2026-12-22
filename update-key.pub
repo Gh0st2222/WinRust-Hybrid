@@ -1,1 +1,4 @@
-2ffea97da86e818345b090cd5e3e13da95b39e8ef505266a60831aabb0ab1959
+# WinRust update signing keys (Ed25519 public keys, hex). Up to two keys are trusted:
+# the active key and a standby key for rotation. Lines starting with # are comments.
+9fc461da18ef3a7d80a2c42e415f2e8c511451b859ca8121e0d7620de35935e2
+73313b62cbfe20f51e58230706ce8154a1ebd36f4511affeb39eef74e6b998e4

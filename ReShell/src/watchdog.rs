@@ -107,8 +107,10 @@ impl Guard {
 }
 
 pub fn run() {
+    let root = std::env::current_exe().ok().and_then(|e| crate::state::find_root(&e));
     let mut g = Guard::default();
     let mut seen: Option<BarProcess> = None;
+    let mut up: Option<(u32, std::time::Instant)> = None;
     loop {
         thread::sleep(Duration::from_secs(5));
         let (bar, tray) = unsafe { (FindWindowW(wide("topbar").as_ptr(), std::ptr::null()), FindWindowW(wide("Shell_TrayWnd").as_ptr(), std::ptr::null())) };
@@ -118,14 +120,33 @@ pub fn run() {
             if seen.as_ref().map(|p| p.pid) != Some(pid) {
                 seen = BarProcess::open(pid);
             }
+            if up.map(|(p, _)| p) != Some(pid) {
+                up = Some((pid, std::time::Instant::now()));
+            }
+        } else {
+            up = None;
         }
         let broke = broken(!bar.is_null(), !tray.is_null(), !tray.is_null() && unsafe { IsWindowVisible(tray) } != 0);
         let end = if broke { end_of(seen.as_ref().and_then(BarProcess::exit_code)) } else { End::Unknown };
+        // Hybrid auto-update watchdog: clear pending_boot after 30 s of a stable bar, or roll back after 3 crashes.
+        if let Some(root) = &root {
+            let crashed = broke && matches!(end, End::Crashed(_) | End::Unknown);
+            if let Some(line) = crate::state::tick(root, !bar.is_null(), up.map(|(_, t)| t.elapsed()), crashed) {
+                log(&line);
+            }
+        }
         let act = g.step(!bar.is_null(), broke, matches!(end, End::Stopped(_)));
         if act != Act::Nothing {
             // a bar started now is a new process. If --restore fails after a Stop, the next looks have no exit code, so the bar
             // is handled like a crashed one and comes back: better than no taskbar at all
             seen = None;
+            if act == Act::Recover {
+                if let Some(root) = &root {
+                    if let Some(line) = crate::state::on_topbar_launch(root) {
+                        log(&line);
+                    }
+                }
+            }
             if let Ok(exe) = std::env::current_exe() {
                 log(&recover(&exe.with_file_name("topbar.exe"), end, act == Act::Recover));
             }
